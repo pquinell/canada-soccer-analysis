@@ -1,0 +1,20 @@
+# StatsBomb's and WhoScored's data: not ours to share
+/data/
+/wc2026-events/
+*.db
+published_shots.json
+
+# These pages and pictures are built from that data
+/maps/
+*.html
+shots_map.png
+
+# Canada Soccer's crest
+canada_logo.*
+
+# Python, AWS and Mac clutter
+.venv/
+__pycache__/
+.aws-sam/
+.env*
+.DS_Store

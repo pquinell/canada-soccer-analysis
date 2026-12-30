@@ -1,0 +1,116 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Loads, checks and publishes Canada shot data
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    CodeUri: src/
+    Timeout: 90
+    MemorySize: 512
+    Environment:
+      Variables:
+        BUCKET: !Ref DataBucket
+
+Resources:
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  ListMatches:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.list_matches
+
+  ProcessMatch:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.process_match
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref DataBucket
+
+  CheckData:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.check_data
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DataBucket
+
+  Publish:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.publish
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DataBucket
+        - S3WritePolicy:
+            BucketName: !Ref DataBucket
+
+  Pipeline:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ListMatches
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ProcessMatch
+        - LambdaInvokePolicy:
+            FunctionName: !Ref CheckData
+        - LambdaInvokePolicy:
+            FunctionName: !Ref Publish
+      Events:
+        Weekly:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(7 days)
+            Input: >-
+              {"team": "Canada", "tournaments": [
+              ["FIFA World Cup", "2022"], ["Copa America", "2024"],
+              ["Women's World Cup", "2019"], ["Women's World Cup", "2023"]]}
+      Definition:
+        StartAt: List matches
+        States:
+          List matches:
+            Type: Task
+            Resource: !GetAtt ListMatches.Arn
+            Next: Process each match
+          Process each match:
+            Type: Map
+            ItemsPath: $.matches
+            MaxConcurrency: 5
+            ResultPath: $.results
+            ItemProcessor:
+              StartAt: Process match
+              States:
+                Process match:
+                  Type: Task
+                  Resource: !GetAtt ProcessMatch.Arn
+                  Retry:
+                    - ErrorEquals: [States.ALL]
+                      IntervalSeconds: 5
+                      MaxAttempts: 3
+                      BackoffRate: 2
+                  End: true
+            Next: Check data
+          Check data:
+            Type: Task
+            Resource: !GetAtt CheckData.Arn
+            Next: Publish
+          Publish:
+            Type: Task
+            Resource: !GetAtt Publish.Arn
+            End: true
+
+Outputs:
+  BucketName:
+    Value: !Ref DataBucket
+  PipelineArn:
+    Value: !Ref Pipeline
